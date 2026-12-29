@@ -8,5 +8,5 @@ android {
 
 dependencies {
     api project(':core')
-    implementation project(':canbus')
+    api project(':canbus')
 }
