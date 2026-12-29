@@ -34,7 +34,7 @@ jobs:
           APK=app/build/outputs/apk/debug/app-debug.apk
           test -s "$APK"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$APK"
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep -F "package: name='com.nexusdrive.vehicle' versionCode='10' versionName='1.0.0'"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep -F "package: name='com.nexusdrive.vehicle' versionCode='12' versionName='1.2.0'"
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep -F "sdkVersion:'26'"
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep -F "targetSdkVersion:'27'"
           grep -F 'android.intent.category.HOME' app/src/main/AndroidManifest.xml
@@ -46,7 +46,7 @@ jobs:
           fi
       - uses: actions/upload-artifact@v4
         with:
-          name: NEXUS-DRIVE-1.0.0-debug
+          name: NEXUS-DRIVE-1.2.0-debug
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
       - id: signing
@@ -81,6 +81,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: steps.signing.outputs.available == 'true'
         with:
-          name: NEXUS-DRIVE-1.0.0-release
+          name: NEXUS-DRIVE-1.2.0-release
           path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error

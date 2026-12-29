@@ -4,10 +4,10 @@ import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
-import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.location.Location;
 import android.os.Bundle;
@@ -21,12 +21,13 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.EditText;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import com.nexusdrive.audio.MediaSessionBridge;
+import com.nexusdrive.audio.DeezerBridge;
 import com.nexusdrive.core.GeoPoint;
 import com.nexusdrive.core.RoutePlan;
 import com.nexusdrive.diagnostics.DiagnosticReport;
@@ -34,6 +35,7 @@ import com.nexusdrive.maps.NexusMapView;
 import com.nexusdrive.navigation.NavigationProviders;
 import com.nexusdrive.routing.GeocodingProvider;
 import com.nexusdrive.system.DeviceSnapshot;
+import com.nexusdrive.system.ConnectivityStatus;
 import com.nexusdrive.settings.DriveSettings;
 import com.nexusdrive.vehicle.GpsMonitor;
 import com.nexusdrive.vehicle.VehicleBridge;
@@ -68,6 +70,16 @@ public final class NexusActivity extends Activity {
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final AtomicInteger navigationRequestId = new AtomicInteger();
+    private final Runnable statusTick = new Runnable() {
+        @Override
+        public void run() {
+            if (destroyed || !activityResumed) {
+                return;
+            }
+            refreshLiveStatus();
+            mainHandler.postDelayed(this, 2500L);
+        }
+    };
     private LinearLayout root;
     private LinearLayout content;
     private LinearLayout navigationBar;
@@ -78,6 +90,17 @@ public final class NexusActivity extends Activity {
     private TextView gpsStatusView;
     private TextView navStatusView;
     private TextView navSpeedView;
+    private TextView deezerTitleView;
+    private TextView deezerArtistView;
+    private TextView deezerStatusView;
+    private TextView deezerPreviousButton;
+    private TextView deezerToggleButton;
+    private TextView deezerNextButton;
+    private TextView networkStatusView;
+    private TextView bluetoothStatusView;
+    private ImageView deezerArtworkView;
+    private Bitmap displayedArtwork;
+    private String displayedArtworkTrack;
     private TextView routeSummaryView;
     private TextView routeStepsView;
     private EditText destinationInput;
@@ -122,7 +145,7 @@ public final class NexusActivity extends Activity {
     private final Runnable clockTick = new Runnable() {
         @Override
         public void run() {
-            if (destroyed) {
+            if (destroyed || !activityResumed) {
                 return;
             }
             updateClock();
@@ -171,13 +194,19 @@ public final class NexusActivity extends Activity {
         super.onResume();
         activityResumed = true;
         syncMapLifecycle();
-        updateAudioSummary();
+        refreshLiveStatus();
+        mainHandler.removeCallbacks(statusTick);
+        mainHandler.postDelayed(statusTick, 2500L);
+        mainHandler.removeCallbacks(clockTick);
+        mainHandler.post(clockTick);
         ensureGpsForCurrentPage();
     }
 
     @Override
     protected void onPause() {
         activityResumed = false;
+        mainHandler.removeCallbacks(statusTick);
+        mainHandler.removeCallbacks(clockTick);
         syncMapLifecycle();
         stopGps();
         super.onPause();
@@ -211,6 +240,10 @@ public final class NexusActivity extends Activity {
         destroyed = true;
         navigationRequestId.incrementAndGet();
         mainHandler.removeCallbacksAndMessages(null);
+        displayedArtwork = null;
+        if (deezerArtworkView != null) {
+            deezerArtworkView.setImageDrawable(null);
+        }
         stopGps();
         worker.shutdownNow();
         if (textToSpeech != null) {
@@ -366,10 +399,13 @@ public final class NexusActivity extends Activity {
         infoColumn.setOrientation(LinearLayout.VERTICAL);
         infoColumn.setPadding(dp(12), 0, 0, 0);
         infoColumn.addView(infoCard("NAVIGATION", "Carte et itinéraire dans l'onglet NAV"));
-        infoColumn.addView(infoCard("MÉDIA", currentTrackOrStatus()));
+        infoColumn.addView(infoCard("MÉDIA", "Deezer • commandes dans le cockpit"));
         infoColumn.addView(infoCard("VÉHICULE", new VehicleStatus().getCanBus().getStatusMessage()));
         row.addView(infoColumn, new LinearLayout.LayoutParams(0, dp(180), 1.1f));
         content.addView(row, verticalMargin(0, 0, 12));
+
+        content.addView(deezerWidget(), verticalMargin(0, 0, 7));
+        content.addView(connectivityWidget(), verticalMargin(0, 0, 10));
 
         TextView shortcutsTitle = label("RACCOURCIS", 10, GOLD, true);
         content.addView(shortcutsTitle, verticalMargin(0, 0, 7));
@@ -383,6 +419,8 @@ public final class NexusActivity extends Activity {
             content.addView(action("AUTORISER LA LOCALISATION GPS",
                     this::requestGpsPermission), verticalMargin(0, 0, 8));
         }
+        updateDeezerUi();
+        updateConnectivityUi();
     }
 
     private void renderNavigation(Bundle savedState) {
@@ -467,24 +505,44 @@ public final class NexusActivity extends Activity {
 
     private void renderAudio() {
         content.addView(label("AUDIO", 22, WHITE, true), verticalMargin(0, 0, 12));
-        TextView track = label(currentTrackOrStatus(), 18, GOLD, true);
-        track.setGravity(Gravity.CENTER);
-        track.setPadding(dp(12), dp(20), dp(12), dp(20));
-        track.setBackgroundColor(PANEL);
-        content.addView(track, verticalMargin(0, 0, 12));
+        LinearLayout player = panel();
+        player.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams artParams = new LinearLayout.LayoutParams(dp(160), dp(160));
+        deezerArtworkView = new ImageView(this);
+        deezerArtworkView.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        deezerArtworkView.setImageResource(android.R.drawable.ic_media_play);
+        player.addView(deezerArtworkView, artParams);
+        LinearLayout trackInfo = new LinearLayout(this);
+        trackInfo.setOrientation(LinearLayout.VERTICAL);
+        trackInfo.setPadding(dp(18), 0, dp(18), 0);
+        deezerTitleView = label("Aucune musique détectée", 22, WHITE, true);
+        deezerArtistView = label("Lancez Deezer pour commencer", 16, MUTED, false);
+        deezerStatusView = label("", 12, GOLD, false);
+        trackInfo.addView(deezerTitleView, verticalMargin(0, 7, 0));
+        trackInfo.addView(deezerArtistView, verticalMargin(0, 7, 0));
+        trackInfo.addView(deezerStatusView);
+        player.addView(trackInfo, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        content.addView(player, verticalMargin(0, 0, 12));
         LinearLayout controls = new LinearLayout(this);
         controls.setGravity(Gravity.CENTER);
-        controls.addView(action("PRÉCÉDENT", () -> mediaControl(0)), new LinearLayout.LayoutParams(0, dp(58), 1f));
-        controls.addView(action("LECTURE / PAUSE", () -> mediaControl(1)), weightedMargin());
-        controls.addView(action("SUIVANT", () -> mediaControl(2)), weightedMargin());
+        deezerPreviousButton = action("PRÉCÉDENT", () -> mediaControl(0));
+        deezerToggleButton = action("LECTURE / PAUSE", () -> mediaControl(1));
+        deezerNextButton = action("SUIVANT", () -> mediaControl(2));
+        controls.addView(deezerPreviousButton, new LinearLayout.LayoutParams(0, dp(58), 1f));
+        controls.addView(deezerToggleButton, weightedMargin());
+        controls.addView(deezerNextButton, weightedMargin());
         content.addView(controls, verticalMargin(0, 0, 12));
-        content.addView(infoCard("SESSION ANDROID",
-                "Les commandes pilotent une session média active, si le lecteur la publie."));
-        content.addView(action("AUTORISER L'ACCÈS AUX SESSIONS",
+        content.addView(infoCard("SESSION DEEZER",
+                "Les métadonnées et commandes ne sont disponibles que si Deezer publie une session multimédia compatible."));
+        content.addView(action("OUVRIR DEEZER", this::launchDeezer),
+                verticalMargin(0, 8, 0));
+        content.addView(action("AUTORISER L'ACCÈS AUX NOTIFICATIONS",
                 () -> openSettings(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)),
                 verticalMargin(0, 10, 0));
         content.addView(infoCard("COMPATIBILITÉ",
                 "R-Link / CarPlay reste une application séparée. Aucun flux propriétaire n'est décodé."));
+        updateDeezerUi();
     }
 
     private void renderApps() {
@@ -548,6 +606,12 @@ public final class NexusActivity extends Activity {
                 + android.os.Build.MODEL + " • Android " + android.os.Build.VERSION.RELEASE
                 + " / API " + android.os.Build.VERSION.SDK_INT));
         content.addView(infoCard("ÉTAT", "Diagnostic de RAM, stockage et applications chargé à la demande."));
+        content.addView(connectivityWidget(), verticalMargin(0, 8, 0));
+        content.addView(action("PARAMÈTRES WI-FI", () -> openSettings(Settings.ACTION_WIFI_SETTINGS)),
+                verticalMargin(0, 7, 0));
+        content.addView(action("PARAMÈTRES BLUETOOTH",
+                () -> openSettings(Settings.ACTION_BLUETOOTH_SETTINGS)),
+                verticalMargin(0, 7, 0));
         content.addView(action("ANALYSER ET PARTAGER LE RAPPORT", this::exportDiagnostic),
                 verticalMargin(0, 8, 0));
         content.addView(infoCard("LIMITES", "Une application ordinaire ne peut pas contrôler les fonctions système protégées."));
@@ -574,6 +638,12 @@ public final class NexusActivity extends Activity {
         content.addView(routingEndpoint, verticalMargin(0, 0, 7));
         content.addView(action("ENREGISTRER LES FOURNISSEURS",
                 () -> saveProviderEndpoints(geocoderEndpoint, routingEndpoint)),
+                verticalMargin(0, 0, 8));
+        content.addView(action("PARAMÈTRES WI-FI",
+                () -> openSettings(Settings.ACTION_WIFI_SETTINGS)),
+                verticalMargin(0, 0, 7));
+        content.addView(action("PARAMÈTRES BLUETOOTH",
+                () -> openSettings(Settings.ACTION_BLUETOOTH_SETTINGS)),
                 verticalMargin(0, 0, 8));
         content.addView(action("CHOISIR COMME ÉCRAN D'ACCUEIL",
                 this::openHomeSettings), verticalMargin(0, 0, 8));
@@ -920,48 +990,194 @@ public final class NexusActivity extends Activity {
         }
     }
 
-    private void updateAudioSummary() {
-        if (currentPage.equals("AUDIO")) {
-            renderPage("AUDIO", null);
-        }
-    }
-
-    private String currentTrackOrStatus() {
-        String track = MediaSessionBridge.currentTrack(this);
-        return track == null ? "Aucune session média active détectée." : track;
-    }
-
     private void mediaControl(int control) {
-        if (!hasNotificationListenerAccess()) {
+        DeezerBridge.Snapshot snapshot = DeezerBridge.read(this);
+        if (!snapshot.accessGranted) {
             toast("Autorisez l'accès aux notifications média dans les réglages.");
+            return;
+        }
+        if (!snapshot.sessionAvailable) {
+            toast("Aucune session Deezer active.");
             return;
         }
         switch (control) {
             case 0:
-                MediaSessionBridge.skipToPrevious(this);
+                if (snapshot.canSkipPrevious) {
+                    DeezerBridge.skipPrevious(this);
+                }
                 break;
             case 1:
-                MediaSessionBridge.playPause(this);
+                if (snapshot.canPlayPause) {
+                    DeezerBridge.playPause(this);
+                }
                 break;
             case 2:
-                MediaSessionBridge.skipToNext(this);
+                if (snapshot.canSkipNext) {
+                    DeezerBridge.skipNext(this);
+                }
                 break;
             default:
                 return;
         }
         mainHandler.postDelayed(() -> {
             if (!destroyed && "AUDIO".equals(currentPage)) {
-                renderPage("AUDIO", null);
+                updateDeezerUi();
             }
-        }, 300L);
+        }, 500L);
     }
 
-    private boolean hasNotificationListenerAccess() {
-        String enabled = Settings.Secure.getString(getContentResolver(),
-                "enabled_notification_listeners");
-        String component = new ComponentName(this,
-                com.nexusdrive.audio.NexusMediaListener.class).flattenToString();
-        return enabled != null && enabled.contains(component);
+    private View deezerWidget() {
+        LinearLayout outer = panel();
+        outer.setOrientation(LinearLayout.VERTICAL);
+        outer.addView(label("DEEZER", 10, GOLD, true), verticalMargin(0, 5, 0));
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        deezerArtworkView = new ImageView(this);
+        deezerArtworkView.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        deezerArtworkView.setImageResource(android.R.drawable.ic_media_play);
+        row.addView(deezerArtworkView, new LinearLayout.LayoutParams(dp(58), dp(58)));
+        LinearLayout details = new LinearLayout(this);
+        details.setOrientation(LinearLayout.VERTICAL);
+        details.setPadding(dp(10), 0, dp(8), 0);
+        deezerTitleView = label("Aucune musique détectée", 14, WHITE, true);
+        deezerArtistView = label("Deezer non détecté", 11, MUTED, false);
+        deezerStatusView = label("", 9, GOLD, false);
+        deezerTitleView.setSingleLine(true);
+        deezerArtistView.setSingleLine(true);
+        deezerTitleView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        deezerArtistView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        deezerTitleView.setSingleLine(true);
+        deezerArtistView.setSingleLine(true);
+        details.addView(deezerTitleView, verticalMargin(0, 4, 0));
+        details.addView(deezerArtistView, verticalMargin(0, 3, 0));
+        details.addView(deezerStatusView);
+        row.addView(details, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        deezerPreviousButton = action("‹", () -> mediaControl(0));
+        deezerToggleButton = action("▶ / ❚❚", () -> mediaControl(1));
+        deezerNextButton = action("›", () -> mediaControl(2));
+        row.addView(deezerPreviousButton, new LinearLayout.LayoutParams(dp(54), dp(50)));
+        LinearLayout.LayoutParams toggleParams =
+                new LinearLayout.LayoutParams(dp(88), dp(50));
+        toggleParams.leftMargin = dp(6);
+        row.addView(deezerToggleButton, toggleParams);
+        LinearLayout.LayoutParams nextParams =
+                new LinearLayout.LayoutParams(dp(54), dp(50));
+        nextParams.leftMargin = dp(6);
+        row.addView(deezerNextButton, nextParams);
+        outer.addView(row);
+        outer.setOnClickListener(view -> launchDeezer());
+        updateDeezerUi();
+        return outer;
+    }
+
+    private View connectivityWidget() {
+        LinearLayout box = panel();
+        box.setOrientation(LinearLayout.HORIZONTAL);
+        box.setGravity(Gravity.CENTER_VERTICAL);
+        box.addView(label("RÉSEAU", 10, GOLD, true),
+                new LinearLayout.LayoutParams(dp(76), ViewGroup.LayoutParams.WRAP_CONTENT));
+        networkStatusView = label("Vérification…", 10, WHITE, false);
+        box.addView(networkStatusView,
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        box.addView(label("BLUETOOTH", 10, GOLD, true),
+                new LinearLayout.LayoutParams(dp(100), ViewGroup.LayoutParams.WRAP_CONTENT));
+        bluetoothStatusView = label("Vérification…", 10, WHITE, false);
+        box.addView(bluetoothStatusView,
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        updateConnectivityUi();
+        return box;
+    }
+
+    private void updateDeezerUi() {
+        if (deezerTitleView == null) {
+            return;
+        }
+        DeezerBridge.Snapshot snapshot = DeezerBridge.read(this);
+        deezerTitleView.setText(snapshot.title);
+        deezerArtistView.setText(snapshot.artist);
+        if (!snapshot.accessGranted) {
+            deezerStatusView.setText("Autorisation de notifications requise");
+        } else if (!snapshot.sessionAvailable) {
+            deezerStatusView.setText("Deezer non détecté • ouvrez l'application");
+        } else {
+            deezerStatusView.setText(snapshot.playing ? "EN LECTURE" : "EN PAUSE");
+        }
+
+        setControlEnabled(deezerPreviousButton,
+                snapshot.sessionAvailable && snapshot.canSkipPrevious);
+        setControlEnabled(deezerToggleButton,
+                snapshot.sessionAvailable && snapshot.canPlayPause);
+        setControlEnabled(deezerNextButton,
+                snapshot.sessionAvailable && snapshot.canSkipNext);
+
+        String trackKey = snapshot.sessionAvailable
+                ? snapshot.title + '\n' + snapshot.artist : null;
+        if (deezerArtworkView != null && !java.util.Objects.equals(
+                trackKey, displayedArtworkTrack)) {
+            deezerArtworkView.setImageDrawable(null);
+            displayedArtwork = null;
+            displayedArtworkTrack = trackKey;
+            if (snapshot.artwork != null) {
+                int maxDimension = dp(128);
+                int sourceWidth = snapshot.artwork.getWidth();
+                int sourceHeight = snapshot.artwork.getHeight();
+                if (sourceWidth > maxDimension || sourceHeight > maxDimension) {
+                    float scale = Math.min(maxDimension / (float) sourceWidth,
+                            maxDimension / (float) sourceHeight);
+                    displayedArtwork = Bitmap.createScaledBitmap(snapshot.artwork,
+                            Math.max(1, Math.round(sourceWidth * scale)),
+                            Math.max(1, Math.round(sourceHeight * scale)), true);
+                } else {
+                    displayedArtwork = snapshot.artwork;
+                }
+                deezerArtworkView.setImageBitmap(displayedArtwork);
+            } else {
+                deezerArtworkView.setImageResource(android.R.drawable.ic_media_play);
+            }
+        }
+    }
+
+    private void setControlEnabled(TextView control, boolean enabled) {
+        if (control != null) {
+            control.setEnabled(enabled);
+            control.setAlpha(enabled ? 1f : 0.42f);
+        }
+    }
+
+    private void updateConnectivityUi() {
+        if (networkStatusView == null && bluetoothStatusView == null) {
+            return;
+        }
+        ConnectivityStatus status = ConnectivityStatus.read(this);
+        if (networkStatusView != null) {
+            String internet = status.internetValidated
+                    ? " • Internet vérifié" : status.networkConnected
+                    ? " • Internet non confirmé" : "";
+            networkStatusView.setText(status.network + internet);
+        }
+        if (bluetoothStatusView != null) {
+            bluetoothStatusView.setText(status.bluetooth);
+        }
+    }
+
+    private void refreshLiveStatus() {
+        if ("HOME".equals(currentPage) || "AUDIO".equals(currentPage)) {
+            updateDeezerUi();
+        }
+        if ("HOME".equals(currentPage) || "SYSTEM".equals(currentPage)
+                || "SETTINGS".equals(currentPage)) {
+            updateConnectivityUi();
+        }
+    }
+
+    private void launchDeezer() {
+        Intent intent = getPackageManager().getLaunchIntentForPackage("deezer.android.app");
+        if (intent != null) {
+            startActivity(intent);
+        } else {
+            launchByAnyName("deezer");
+        }
     }
 
     private void showVehicleCandidates() {

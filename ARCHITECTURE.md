@@ -1,8 +1,7 @@
 # Architecture
 
-The application retains application ID `com.nexusdrive.vehicle` and version
-code 10 from the supplied source export. It is a Java 8 source-level Android
-app with `minSdk 26`. MapLibre
+The application retains application ID `com.nexusdrive.vehicle`; version 1.2.0
+uses version code 12. It is a Java 8 source-level Android app with `minSdk 26`. MapLibre
 Native 11.11.0 declares `minSdk 21`; its Maven AAR includes `armeabi-v7a`
 (`libmaplibre.so`, about 8.4 MB) as well as other ABIs. The app filters packaging
 to `armeabi-v7a`, so the selected build targets 32-bit ARM. This verifies the
@@ -31,9 +30,21 @@ GPS fix includes speed. The CAN adapter remains unavailable until a documented,
 device-authorized OEM interface is supplied. The app does not probe serial
 ports or invent vehicle values.
 
-Audio controls attach to Android media sessions exposed through the platform's
-notification-listener access. No receiver protocol is decoded or modified.
-Installed music apps remain independent, preserving R-Link/CarPlay coexistence.
+Audio controls attach to Deezer's Android media session through the existing
+notification-listener access component. The user must explicitly grant access
+in Android Settings. Track, artist, album art, play state, and available
+transport actions come from Deezer's published `MediaSession`; unsupported
+metadata/actions are shown as unavailable and controls are disabled. Album art
+is scaled for the cockpit widget. There is no Deezer SDK/API integration, and
+behavior depends on the installed Deezer version publishing a session.
+Connectivity reads Android's active network and API 23 validated-network
+capability. Bluetooth distinguishes adapter enabled from an A2DP/Headset
+profile connection; a profile connection does not prove a specific phone is
+connected. No setting is toggled automatically. No receiver protocol is
+decoded or modified. The checked-in project contains no proprietary R-Link,
+AirLink, or CarPlay receiver service, decoder, or SDK; installed receiver apps
+are only discoverable/launchable through app discovery. This change does not
+replace or claim native CarPlay support.
 
 The app does not claim offline routing, downloadable offline map regions, live
 traffic, proprietary CAN data, or CarPlay decoding. Those require a validated

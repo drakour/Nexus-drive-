@@ -8,6 +8,10 @@ contents before publishing the artifact. A signed release APK is built only
 when the release signing secrets are configured. `core` includes tests for
 coordinate bounds, route geometry validation, and immutable route data.
 
+Deezer and connectivity code compile in CI, but CI has no head unit, installed
+Deezer client, Bluetooth radio, or representative network state. Metadata,
+artwork, playback commands, and live device status therefore need hardware tests.
+
 ## Hardware acceptance checklist
 
 No compatible Android 8.1 head unit or original NEXUS DRIVE sources were
@@ -19,8 +23,13 @@ available during implementation. These checks therefore remain unverified:
   and navigation behavior without network;
 - map style loading and route/geocoding provider availability in the car's
   network environment;
-- notification-listener authorization and control of the unit's music player;
+- Deezer installed: explicitly grant notification-listener access, verify title,
+  artist, album artwork, and only the transport controls its session supports;
+- Wi-Fi/mobile/offline and validated-Internet states; Bluetooth off/on and
+  A2DP/Headset profile reporting without asserting a phone identity;
 - installed-app launchability and R-Link/CarPlay coexistence;
+- no proprietary R-Link/AirLink/CarPlay receiver implementation is present in
+  the repository; external receiver app discovery/launch needs head-unit tests;
 - OEM CAN service integration and vehicle data (no interface documentation
   or service APK was supplied).
 
