@@ -1,0 +1,27 @@
+plugins {
+    id 'com.android.application' version '8.6.1' apply false
+    id 'com.android.library' version '8.6.1' apply false
+}
+
+allprojects {
+    tasks.withType(JavaCompile).configureEach {
+        options.encoding = 'UTF-8'
+    }
+}
+
+subprojects {
+    afterEvaluate {
+        if (plugins.hasPlugin('com.android.library')) {
+            android {
+                compileSdk 35
+                defaultConfig {
+                    minSdk 26
+                }
+                compileOptions {
+                    sourceCompatibility JavaVersion.VERSION_1_8
+                    targetCompatibility JavaVersion.VERSION_1_8
+                }
+            }
+        }
+    }
+}

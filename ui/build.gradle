@@ -1,0 +1,19 @@
+plugins {
+    id 'com.android.library'
+}
+
+android {
+    namespace 'com.nexusdrive.ui'
+}
+
+dependencies {
+    implementation project(':core')
+    implementation project(':navigation')
+    implementation project(':maps')
+    implementation project(':routing')
+    implementation project(':audio')
+    implementation project(':vehicle')
+    implementation project(':diagnostics')
+    implementation project(':system')
+    implementation project(':settings')
+}

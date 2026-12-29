@@ -1,0 +1,70 @@
+plugins {
+    id 'com.android.application'
+}
+
+def signingProperties = [
+        storeFile: project.findProperty('nexusStoreFile'),
+        storePassword: project.findProperty('nexusStorePassword'),
+        keyAlias: project.findProperty('nexusKeyAlias'),
+        keyPassword: project.findProperty('nexusKeyPassword')
+]
+def hasReleaseSigning = signingProperties.values().every { it != null && !it.toString().isEmpty() }
+
+android {
+    namespace 'com.nexusdrive'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'com.nexusdrive.vehicle'
+        minSdk 26
+        targetSdk 27
+        versionCode 10
+        versionName '1.0.0'
+        ndk {
+            abiFilters 'armeabi-v7a'
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+
+    if (hasReleaseSigning) {
+        signingConfigs {
+            release {
+                storeFile file(signingProperties.storeFile)
+                storePassword signingProperties.storePassword
+                keyAlias signingProperties.keyAlias
+                keyPassword signingProperties.keyPassword
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (hasReleaseSigning) {
+                signingConfig signingConfigs.release
+            }
+        }
+    }
+}
+
+tasks.register('verifyReleaseSigning') {
+    doLast {
+        if (!hasReleaseSigning) {
+            throw new GradleException('Release signing properties are required; see BUILD.md.')
+        }
+    }
+}
+
+tasks.configureEach {
+    if (name == 'preReleaseBuild') {
+        dependsOn tasks.named('verifyReleaseSigning')
+    }
+}
+
+dependencies {
+    implementation project(':ui')
+}

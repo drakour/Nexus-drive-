@@ -1,0 +1,11 @@
+plugins {
+    id 'com.android.library'
+}
+
+android {
+    namespace 'com.nexusdrive.routing'
+}
+
+dependencies {
+    api project(':core')
+}

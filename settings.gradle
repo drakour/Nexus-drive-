@@ -1,0 +1,19 @@
+pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+rootProject.name = 'NexusDriveUltimate'
+include ':app', ':core', ':ui', ':navigation', ':maps', ':routing',
+        ':audio', ':vehicle', ':canbus', ':diagnostics', ':system', ':settings'

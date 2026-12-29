@@ -1,0 +1,14 @@
+plugins {
+    id 'com.android.library'
+}
+
+android {
+    namespace 'com.nexusdrive.navigation'
+}
+
+dependencies {
+    api project(':core')
+    implementation project(':maps')
+    implementation project(':routing')
+    implementation project(':vehicle')
+}
